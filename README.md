@@ -1,20 +1,14 @@
-# go-mcf-password
+# phc-password
 
-Golang library that handles hashing and verifying Modular Crypt Format password strings.
+Golang library that handles hashing and verifying [PHC](https://github.com/C2SP/C2SP/blob/main/phc-strings.md) and MCF
+password strings.
 
-Fully compatible with hashes produced by PHP's [password_hash](https://www.php.net/manual/en/function.password-hash.php) and virtually all argon2 libraries.
+Fully compatible with hashes produced by PHP's [password_hash](https://www.php.net/manual/en/function.password-hash.php) and all PHC-compliant argon2 libraries.
 
-# What is Modular Crypt Format?
-
-Modular Crypt Format (MCF) is a *de-facto* standard for a password hash string format.
-The format includes the algorithm used, the parameters, the salt and the hash itself.
-Due to the information the format contains, it's easy to just store the string in your database and let a library handle the rest.
-
-It is implemented by several popular password hashing functions, including:
- - POSIX's [crypt](https://en.wikipedia.org/wiki/Crypt_(C))
- - PHP's [password_hash](https://www.php.net/manual/en/function.password-hash.php)
- - The [reference implementation of argon2](https://github.com/P-H-C/phc-winner-argon2)
- - The [argon2](https://www.npmjs.com/package/argon2) NPM package
+# Get It
+```bash
+go get pkg.termer.net/phc-password
+```
 
 # Supported Algorithms
 
@@ -26,6 +20,31 @@ The library supports the following algorithms:
 At the time of writing, this covers all algorithms supported by PHP's [password_hash](https://www.php.net/manual/en/function.password-hash.php).
 It can also properly handle PHP's `2y` bcrypt format.
 
+# What is PHC?
+
+From the [specification](https://github.com/C2SP/C2SP/blob/main/phc-strings.md):
+
+> Password Hashing Competition (PHC) Strings are a storage format for password hashes which includes all the relevant
+> parameters needed to identify the password hashing algorithm used to produce a given hash and verify it against a
+> provided password.
+> 
+> PHC Strings look like traditional crypt(3) password strings (a.k.a. "Modular Crypt Format" or MCF) and begin with
+> $<id>$.... They're effectively a more rigorously-defined subset of this traditional format, amenable to purely
+> stack-based implementations for low-resource systems.
+>
+> The Argon2 password-based key derivation / password hashing function, the winner of the Password Hashing Competition,
+> is the main notable example of a password hashing algorithm which uses PHC Strings as its serialization format.
+
+# What is MCF?
+
+Modular Crypt Format (MCF) is a *de-facto* standard for a password hash string format that was superseded by PHC.
+The format includes the algorithm used, the parameters, the salt and the hash itself.
+Due to the information the format contains, it's easy to just store the string in your database and let a library handle the rest.
+
+It is implemented by several popular password hashing functions, including:
+ - POSIX's [crypt](https://en.wikipedia.org/wiki/Crypt_(C))
+ - PHP's [password_hash](https://www.php.net/manual/en/function.password-hash.php)
+
 # Examples
 
 Hash a password.
@@ -34,11 +53,11 @@ Hash a password.
 package main
 
 import (
-	mcfpassword "github.com/termermc/go-mcf-password"
+	phc "pkg.termer.net/phc-password"
 )
 
 func main() {
-	hash, err := mcfpassword.HashPassword("abc123_bad_password")
+	hash, err := phc.HashPassword("abc123_bad_password")
 	if err != nil {
 		panic(err)
 	}
@@ -54,7 +73,8 @@ package main
 
 import (
 	"fmt"
-	mcfpassword "github.com/termermc/go-mcf-password"
+
+	phc "pkg.termer.net/phc-password"
 )
 
 func main() {
@@ -62,7 +82,7 @@ func main() {
 	// bcrypt hash from PHP password_hash
 	const hash = "$2y$12$eEVXNKAl0njwd7RAPEQm8uJoj1DYTLt9FQhMdrP8tA3B1MY.ZfWGC"
 	
-	matches, rehash, err := mcfpassword.VerifyPassword(pass, hash)
+	matches, rehash, err := phc.VerifyPassword(pass, hash)
 	if err != nil {
 		panic(err)
 	}
@@ -71,7 +91,7 @@ func main() {
 	}
 	
 	if rehash {
-		newHash, err := mcfpassword.HashPassword(pass)
+		newHash, err := phc.HashPassword(pass)
 		if err != nil {
 			panic(err)
 		}
@@ -81,7 +101,7 @@ func main() {
 }
 ```
 
-See the [_example](_example) directory for more.
+See the [example](example) directory for more.
 
 # Dependencies
 

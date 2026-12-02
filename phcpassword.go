@@ -1,4 +1,4 @@
-package mcfpassword
+package phc_password
 
 import (
 	"crypto/rand"
@@ -81,10 +81,22 @@ const (
 )
 
 // MinArgon2SaltLen is the minimum salt length, in bytes, accepted by HashPasswordArgon2.
+// It and MaxArgon2SaltLen are the salt length limits from the PHC string format's Argon2 encoding.
 const MinArgon2SaltLen = 8
 
-// MinArgon2HashLen is the minimum hash (tag) length, in bytes, accepted by HashPasswordArgon2 and ParseArgon2Mcf.
-const MinArgon2HashLen = 4
+// MaxArgon2SaltLen is the maximum salt length, in bytes, accepted by HashPasswordArgon2.
+const MaxArgon2SaltLen = 48
+
+// MinArgon2HashLen is the minimum hash (tag) length, in bytes, accepted by HashPasswordArgon2.
+// It and MaxArgon2HashLen are the output length limits from the PHC string format's Argon2 encoding.
+const MinArgon2HashLen = 12
+
+// MaxArgon2HashLen is the maximum hash (tag) length, in bytes, accepted by HashPasswordArgon2.
+const MaxArgon2HashLen = 64
+
+// minParseArgon2HashLen is the minimum hash (tag) length, in bytes, accepted by ParseArgon2Phc.
+// It is lower than MinArgon2HashLen so that hashes created by older versions of this library still verify.
+const minParseArgon2HashLen = 4
 
 // Argon2Parameters are parameters used to create argon2 hashes.
 type Argon2Parameters struct {
@@ -143,14 +155,14 @@ func decodeBase64RawOrPadded(s string) ([]byte, error) {
 	return b, err
 }
 
-// ParseArgon2Mcf parses an argon2 (argon2i or argon2id) MCF hash string and returns the hash and parameters.
+// ParseArgon2Phc parses an argon2 (argon2i or argon2id) PHC hash string and returns the hash and parameters.
 // The variant parameter must be either "argon2i" or "argon2id".
 // Only argon2 version 19 (0x13) is supported.
 // If the hash string contains a null byte, ErrNullByte is returned.
 // If the hash string is invalid, InvalidHashFormatError is returned.
 // If `variant` is invalid, the hash algorithm in the string does not match `variant`,
 // or the argon2 version is unsupported, UnsupportedPasswordHashAlgorithmError is returned.
-func ParseArgon2Mcf(variant Argon2Variant, hashStr string) (Argon2Hash, error) {
+func ParseArgon2Phc(variant Argon2Variant, hashStr string) (Argon2Hash, error) {
 	var empty Argon2Hash
 
 	if !variant.isValid() {
@@ -252,8 +264,8 @@ func ParseArgon2Mcf(variant Argon2Variant, hashStr string) (Argon2Hash, error) {
 	if err != nil {
 		return empty, &InvalidHashFormatError{Message: "invalid hash base64: " + err.Error()}
 	}
-	if len(hashBytes) < MinArgon2HashLen {
-		return empty, &InvalidHashFormatError{Message: fmt.Sprintf("hash must be at least %d bytes", MinArgon2HashLen)}
+	if len(hashBytes) < minParseArgon2HashLen {
+		return empty, &InvalidHashFormatError{Message: fmt.Sprintf("hash must be at least %d bytes", minParseArgon2HashLen)}
 	}
 
 	return Argon2Hash{
@@ -271,12 +283,14 @@ func ParseArgon2Mcf(variant Argon2Variant, hashStr string) (Argon2Hash, error) {
 	}, nil
 }
 
-// HashPasswordArgon2 hashes the provided password with the specified argon2 variant and returns an MCF string containing the hash and all parameters used.
+// HashPasswordArgon2 hashes the provided password with the specified argon2 variant and returns an PHC string
+// containing the hash and all parameters used.
 // To use default parameters, call HashPasswordArgon2Default instead.
 // If any parameters are missing or invalid, or the variant is invalid, the function will panic.
 // If the password contains a null byte, the function panics with ErrNullByte; use HashPassword to get it as an error instead.
-// Parameters must satisfy: SaltLen >= MinArgon2SaltLen, HashLen >= MinArgon2HashLen, Time >= 1,
-// Parallelism >= 1 and Memory >= 8*Parallelism.
+// Parameters must satisfy: MinArgon2SaltLen <= SaltLen <= MaxArgon2SaltLen,
+// MinArgon2HashLen <= HashLen <= MaxArgon2HashLen, Time >= 1, Parallelism >= 1 and Memory >= 8*Parallelism.
+// The returned string is a PHC string (https://c2sp.org/phc-strings).
 //
 // If you don't know which algorithm to use, use HashPassword instead.
 func HashPasswordArgon2(
@@ -300,8 +314,14 @@ func HashPasswordArgon2(
 	if saltLen < MinArgon2SaltLen {
 		panic(fmt.Sprintf("HashPasswordArgon2: params.SaltLen is unspecified or <%d", MinArgon2SaltLen))
 	}
+	if saltLen > MaxArgon2SaltLen {
+		panic(fmt.Sprintf("HashPasswordArgon2: params.SaltLen is >%d", MaxArgon2SaltLen))
+	}
 	if hashLen < MinArgon2HashLen {
 		panic(fmt.Sprintf("HashPasswordArgon2: params.HashLen is unspecified or <%d", MinArgon2HashLen))
+	}
+	if hashLen > MaxArgon2HashLen {
+		panic(fmt.Sprintf("HashPasswordArgon2: params.HashLen is >%d", MaxArgon2HashLen))
 	}
 	if time < 1 {
 		panic("HashPasswordArgon2: params.Time is unspecified or <1")
@@ -327,12 +347,12 @@ func HashPasswordArgon2(
 	b64Hash := base64.RawStdEncoding.EncodeToString(hash)
 
 	// Format: `$<variant>$v=<version>$m=<memoryKib>,t=<time>,p=<parallelism>$<salt>$<hash>`.
-	mcf := fmt.Sprintf(
+	phc := fmt.Sprintf(
 		"$%s$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		variant.String(), argon2.Version, memoryKib, time, parallelism, b64Salt, b64Hash,
 	)
 
-	return mcf
+	return phc
 }
 
 // computeArgon2 runs the argon2 variant. The variant must already be validated.
@@ -343,7 +363,8 @@ func computeArgon2(variant Argon2Variant, password, salt []byte, time, memory ui
 	return argon2.IDKey(password, salt, time, memory, threads, keyLen)
 }
 
-// HashPasswordArgon2Default hashes the provided password with the specified argon2 variant and returns an MCF string containing the hash and all parameters used.
+// HashPasswordArgon2Default hashes the provided password with the specified argon2 variant and returns a PHC string
+// containing the hash and all parameters used.
 // Uses default recommended parameters.
 // If the variant is invalid, or the password contains a null byte, the function will panic.
 //
@@ -364,10 +385,12 @@ var ErrBcryptPasswordTooLong = errors.New("password passed to HashPasswordBcrypt
 // ErrBcryptCostTooLow is returned when the cost specified in HashPasswordBcrypt is below the minimum.
 var ErrBcryptCostTooLow = fmt.Errorf("specified bcrypt cost is less than the minimum cost of %d", MinBcryptCost)
 
-// HashPasswordBcrypt hashes the provided password with bcrypt and returns an MCF string containing the hash and all parameters used.
+// HashPasswordBcrypt hashes the provided password with bcrypt and returns an MCF string containing the hash and all
+// parameters used.
 // To use default parameters, call HashPasswordBcryptDefault instead.
 // If the password contains a null byte, ErrNullByte is returned.
 //
+// Bcrypt is a legacy algorithm that should not be used for new passwords.
 // If you don't know which algorithm to use, use HashPassword instead.
 func HashPasswordBcrypt(password string, cost int) (string, error) {
 	if cost < MinBcryptCost {
@@ -388,9 +411,11 @@ func HashPasswordBcrypt(password string, cost int) (string, error) {
 	return string(hash), nil
 }
 
-// HashPasswordBcryptDefault hashes the provided password with bcrypt and returns an MCF string containing the hash and all parameters used.
+// HashPasswordBcryptDefault hashes the provided password with bcrypt and returns an MCF string containing the hash and
+// all parameters used.
 // Uses default recommended parameters.
 //
+// Bcrypt is a legacy algorithm that should not be used for new passwords.
 // If you don't know which algorithm to use, use HashPassword instead.
 func HashPasswordBcryptDefault(password string) (string, error) {
 	return HashPasswordBcrypt(password, DefaultBcryptCost)
@@ -411,18 +436,18 @@ func verifyArgon2Hash(password string, parsed Argon2Hash) bool {
 	return subtle.ConstantTimeCompare(parsed.Hash, newHashBytes) == 1
 }
 
-// VerifyArgon2Password verifies a password against an argon2 MCF hash.
-// The MCF hash's argon2 variant must match the specified variant.
-// If the MCF is not the same variant, returns UnsupportedPasswordHashAlgorithmError.
-// If the MCF is malformed, returns InvalidHashFormatError.
-// If the password or MCF contains a null byte, returns ErrNullByte.
+// VerifyArgon2Password verifies a password against an argon2 PHC hash.
+// The hash's argon2 variant must match the specified variant.
+// If the hash is not the same variant, returns UnsupportedPasswordHashAlgorithmError.
+// If the hash is malformed, returns InvalidHashFormatError.
+// If the password or hash contains a null byte, returns ErrNullByte.
 //
 // No limits are applied to the hash's cost parameters; see VerifyPasswordWithOptions if the hash may be untrusted.
-func VerifyArgon2Password(variant Argon2Variant, password string, mcf string) (matches bool, err error) {
+func VerifyArgon2Password(variant Argon2Variant, password string, phc string) (matches bool, err error) {
 	if containsNull(password) {
 		return false, ErrNullByte
 	}
-	parsed, err := ParseArgon2Mcf(variant, mcf)
+	parsed, err := ParseArgon2Phc(variant, phc)
 	if err != nil {
 		return false, err
 	}
@@ -430,7 +455,8 @@ func VerifyArgon2Password(variant Argon2Variant, password string, mcf string) (m
 	return verifyArgon2Hash(password, parsed), nil
 }
 
-// HashPassword hashes the provided password with the default algorithm and parameters and returns an MCF string containing the hash and all parameters used.
+// HashPassword hashes the provided password with the default algorithm and parameters and returns a PCH string
+// containing the hash and all parameters used.
 // The default algorithm is currently Argon2id.
 //
 // If the password contains a null byte, ErrNullByte is returned.
@@ -460,7 +486,7 @@ type VerifyOptions struct {
 	Argon2RehashParameters Argon2Parameters
 }
 
-// VerifyPassword verifies a password against a Modular Crypt Format hash.
+// VerifyPassword verifies a password against a PHC or MCF hash.
 // If the password or hash contains a null byte, returns ErrNullByte.
 // If the hash is invalid, returns InvalidHashFormatError.
 // If the hash algorithm is not supported, returns UnsupportedPasswordHashAlgorithmError.
@@ -473,34 +499,34 @@ type VerifyOptions struct {
 //
 // No limits are applied to the hash's cost parameters. If hashes may come from an untrusted source,
 // use VerifyPasswordWithOptions to limit them.
-func VerifyPassword(password string, mcf string) (matches bool, needsRehash bool, err error) {
-	return VerifyPasswordWithOptions(password, mcf, VerifyOptions{})
+func VerifyPassword(password string, phc string) (matches bool, needsRehash bool, err error) {
+	return VerifyPasswordWithOptions(password, phc, VerifyOptions{})
 }
 
 // VerifyPasswordWithOptions is like VerifyPassword, but accepts options for limiting hash cost parameters
 // and for choosing the argon2id parameters that trigger a rehash.
 // If a hash's parameters exceed a configured limit, returns HashParametersExceedLimitError without doing any hashing work.
-func VerifyPasswordWithOptions(password string, mcf string, opts VerifyOptions) (matches bool, needsRehash bool, err error) {
-	if containsNull(password) || containsNull(mcf) {
+func VerifyPasswordWithOptions(password string, phc string, opts VerifyOptions) (matches bool, needsRehash bool, err error) {
+	if containsNull(password) || containsNull(phc) {
 		return false, false, ErrNullByte
 	}
-	if len(mcf) == 0 {
+	if len(phc) == 0 {
 		return false, false, &InvalidHashFormatError{Message: "empty string"}
 	}
-	if mcf[0] != '$' {
+	if phc[0] != '$' {
 		return false, false, &InvalidHashFormatError{Message: "missing leading $"}
 	}
-	dollarIdx := strings.IndexByte(mcf[1:], '$')
+	dollarIdx := strings.IndexByte(phc[1:], '$')
 	if dollarIdx == -1 {
 		return false, false, &InvalidHashFormatError{Message: "missing second $"}
 	}
 
-	algo := mcf[1 : dollarIdx+1]
+	algo := phc[1 : dollarIdx+1]
 	switch algo {
 	case "2y", "2a", "2b":
 		// Bcrypt
 		if opts.MaxBcryptCost > 0 {
-			cost, err := bcrypt.Cost([]byte(mcf))
+			cost, err := bcrypt.Cost([]byte(phc))
 			if err != nil {
 				return false, false, &InvalidHashFormatError{Message: "invalid bcrypt hash: " + err.Error()}
 			}
@@ -510,7 +536,7 @@ func VerifyPasswordWithOptions(password string, mcf string, opts VerifyOptions) 
 		}
 
 		// CompareHashAndPassword uses a constant-time comparison internally.
-		err := bcrypt.CompareHashAndPassword([]byte(mcf), []byte(password))
+		err := bcrypt.CompareHashAndPassword([]byte(phc), []byte(password))
 		if err == nil {
 			// Password matches, but needs rehashing.
 			return true, true, nil
@@ -521,7 +547,7 @@ func VerifyPasswordWithOptions(password string, mcf string, opts VerifyOptions) 
 		return false, false, &InvalidHashFormatError{Message: "invalid bcrypt hash: " + err.Error()}
 	case "argon2i", "argon2id":
 		variant := Argon2Variant(algo)
-		parsed, err := ParseArgon2Mcf(variant, mcf)
+		parsed, err := ParseArgon2Phc(variant, phc)
 		if err != nil {
 			return false, false, err
 		}

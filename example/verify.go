@@ -2,7 +2,8 @@ package main
 
 import (
 	"fmt"
-	mcfpassword "github.com/termermc/go-mcf-password"
+
+	phc "pkg.termer.net/phc-password"
 )
 
 func main() {
@@ -10,7 +11,7 @@ func main() {
 	// bcrypt hash from PHP password_hash
 	const hash = "$2y$12$eEVXNKAl0njwd7RAPEQm8uJoj1DYTLt9FQhMdrP8tA3B1MY.ZfWGC"
 
-	matches, rehash, err := mcfpassword.VerifyPassword(pass, hash)
+	matches, rehash, err := phc.VerifyPassword(pass, hash)
 	if err != nil {
 		panic(err)
 	}
@@ -19,7 +20,7 @@ func main() {
 	}
 
 	if rehash {
-		newHash, err := mcfpassword.HashPassword(pass)
+		newHash, err := phc.HashPassword(pass)
 		if err != nil {
 			panic(err)
 		}

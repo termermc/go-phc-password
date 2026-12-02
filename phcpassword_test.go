@@ -1,8 +1,10 @@
-package mcfpassword
+package phc_password
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -242,23 +244,23 @@ func TestParseArgon2McfErrors(t *testing.T) {
 	var unsupported *UnsupportedPasswordHashAlgorithmError
 	valid := argon2idWith("m=65536,t=3,p=4", npmSalt, npmHash)
 
-	if _, err := ParseArgon2Mcf(Argon2id, ""); !errors.As(err, &invalid) {
+	if _, err := ParseArgon2Phc(Argon2id, ""); !errors.As(err, &invalid) {
 		t.Errorf("empty string: expected InvalidHashFormatError, got %T: %v", err, err)
 	}
-	if _, err := ParseArgon2Mcf(Argon2id, "garbage"); !errors.As(err, &invalid) {
+	if _, err := ParseArgon2Phc(Argon2id, "garbage"); !errors.As(err, &invalid) {
 		t.Errorf("garbage: expected InvalidHashFormatError, got %T: %v", err, err)
 	}
-	if _, err := ParseArgon2Mcf(Argon2i, valid); !errors.As(err, &unsupported) {
+	if _, err := ParseArgon2Phc(Argon2i, valid); !errors.As(err, &unsupported) {
 		t.Errorf("variant mismatch: expected UnsupportedPasswordHashAlgorithmError, got %T: %v", err, err)
 	}
-	if _, err := ParseArgon2Mcf(Argon2Variant("argon2d"), valid); !errors.As(err, &unsupported) {
+	if _, err := ParseArgon2Phc(Argon2Variant("argon2d"), valid); !errors.As(err, &unsupported) {
 		t.Errorf("invalid variant: expected UnsupportedPasswordHashAlgorithmError, got %T: %v", err, err)
 	}
 	if _, err := VerifyArgon2Password(Argon2id, "x", "garbage"); !errors.As(err, &invalid) {
 		t.Errorf("VerifyArgon2Password garbage: expected InvalidHashFormatError, got %T: %v", err, err)
 	}
 
-	h, err := ParseArgon2Mcf(Argon2id, valid)
+	h, err := ParseArgon2Phc(Argon2id, valid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +353,9 @@ func TestHashPasswordArgon2InvalidParams(t *testing.T) {
 		{"invalid variant", Argon2Variant("argon2d"), DefaultArgon2Parameters},
 		{"zero params", Argon2id, Argon2Parameters{}},
 		{"short salt", Argon2id, Argon2Parameters{HashLen: 32, SaltLen: 4, Time: 1, Memory: 64, Parallelism: 1}},
-		{"short hash", Argon2id, Argon2Parameters{HashLen: 3, SaltLen: 16, Time: 1, Memory: 64, Parallelism: 1}},
+		{"short hash", Argon2id, Argon2Parameters{HashLen: 11, SaltLen: 16, Time: 1, Memory: 64, Parallelism: 1}},
+		{"long salt", Argon2id, Argon2Parameters{HashLen: 32, SaltLen: 49, Time: 1, Memory: 64, Parallelism: 1}},
+		{"long hash", Argon2id, Argon2Parameters{HashLen: 65, SaltLen: 16, Time: 1, Memory: 64, Parallelism: 1}},
 		{"memory below 8*p", Argon2id, Argon2Parameters{HashLen: 32, SaltLen: 16, Time: 1, Memory: 31, Parallelism: 4}},
 	}
 	for _, c := range cases {
@@ -363,6 +367,44 @@ func TestHashPasswordArgon2InvalidParams(t *testing.T) {
 			}()
 			HashPasswordArgon2(c.Variant, "pw", c.Params)
 		})
+	}
+}
+
+// phcArgon2 matches a PHC string for argon2i or argon2id as specified in phc-strings.md: version 19, decimal
+// m, t and p in that order with no leading zeros, and unpadded B64 salt (11 to 64 chars) and hash (16 to 86 chars).
+var phcArgon2 = regexp.MustCompile(`^\$(argon2i|argon2id)\$v=19\$m=([1-9][0-9]{0,9}),t=([1-9][0-9]{0,9}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/]{11,64})\$([A-Za-z0-9+/]{16,86})$`)
+
+func TestHashPasswordArgon2PHC(t *testing.T) {
+	cases := []Argon2Parameters{
+		DefaultArgon2Parameters,
+		{HashLen: MinArgon2HashLen, SaltLen: MinArgon2SaltLen, Time: 1, Memory: 8, Parallelism: 1},
+		{HashLen: MaxArgon2HashLen, SaltLen: MaxArgon2SaltLen, Time: 1, Memory: 2040, Parallelism: 255},
+		{HashLen: 13, SaltLen: 9, Time: 2, Memory: 64, Parallelism: 1},
+		{HashLen: 14, SaltLen: 10, Time: 10, Memory: 100, Parallelism: 10},
+	}
+	for _, variant := range []Argon2Variant{Argon2id, Argon2i} {
+		for _, params := range cases {
+			mcf := HashPasswordArgon2(variant, "pw", params)
+			m := phcArgon2.FindStringSubmatch(mcf)
+			if m == nil {
+				t.Errorf("%s %+v: output is not a PHC string: %s", variant, params, mcf)
+				continue
+			}
+			want := fmt.Sprintf("%s|%d|%d|%d", variant, params.Memory, params.Time, params.Parallelism)
+			if got := strings.Join(m[1:5], "|"); got != want {
+				t.Errorf("%s %+v: got fields %s, want %s", variant, params, got, want)
+			}
+
+			// Strict decoding rejects padding and non-zero trailing bits.
+			salt, err := base64.RawStdEncoding.Strict().DecodeString(m[5])
+			if err != nil || len(salt) != params.SaltLen {
+				t.Errorf("%s %+v: bad salt encoding %q: len=%d err=%v", variant, params, m[5], len(salt), err)
+			}
+			hash, err := base64.RawStdEncoding.Strict().DecodeString(m[6])
+			if err != nil || len(hash) != params.HashLen {
+				t.Errorf("%s %+v: bad hash encoding %q: len=%d err=%v", variant, params, m[6], len(hash), err)
+			}
+		}
 	}
 }
 
@@ -407,13 +449,13 @@ func FuzzParseArgon2Mcf(f *testing.F) {
 	// Parsing does no hashing work, so unlimited parameters are fine here.
 	f.Fuzz(func(t *testing.T, mcf string) {
 		for _, variant := range []Argon2Variant{Argon2id, Argon2i} {
-			h, err := ParseArgon2Mcf(variant, mcf)
+			h, err := ParseArgon2Phc(variant, mcf)
 			if err != nil {
 				continue
 			}
 			p := h.Parameters
 			if h.Variant != variant || h.Version != 19 || p.Time < 1 || p.Parallelism < 1 ||
-				uint64(p.Memory) < 8*uint64(p.Parallelism) || p.SaltLen < 1 || p.HashLen < MinArgon2HashLen ||
+				uint64(p.Memory) < 8*uint64(p.Parallelism) || p.SaltLen < 1 || p.HashLen < minParseArgon2HashLen ||
 				p.SaltLen != len(h.Salt) || p.HashLen != len(h.Hash) {
 				t.Errorf("parse accepted a hash that violates invariants: %+v", h)
 			}
@@ -524,7 +566,7 @@ func TestNullBytes(t *testing.T) {
 	if _, err := VerifyArgon2Password(Argon2id, pass+"\x00", passes[0].Hash); !errors.Is(err, ErrNullByte) {
 		t.Errorf("VerifyArgon2Password: expected ErrNullByte, got %v", err)
 	}
-	if _, err := ParseArgon2Mcf(Argon2id, passes[0].Hash+"\x00"); !errors.Is(err, ErrNullByte) {
+	if _, err := ParseArgon2Phc(Argon2id, passes[0].Hash+"\x00"); !errors.Is(err, ErrNullByte) {
 		t.Errorf("ParseArgon2Mcf: expected ErrNullByte, got %v", err)
 	}
 }
