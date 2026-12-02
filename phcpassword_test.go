@@ -239,7 +239,7 @@ func TestVerifyMalformed(t *testing.T) {
 	}
 }
 
-func TestParseArgon2McfErrors(t *testing.T) {
+func TestParseArgon2PhcErrors(t *testing.T) {
 	var invalid *InvalidHashFormatError
 	var unsupported *UnsupportedPasswordHashAlgorithmError
 	valid := argon2idWith("m=65536,t=3,p=4", npmSalt, npmHash)
@@ -384,10 +384,10 @@ func TestHashPasswordArgon2PHC(t *testing.T) {
 	}
 	for _, variant := range []Argon2Variant{Argon2id, Argon2i} {
 		for _, params := range cases {
-			mcf := HashPasswordArgon2(variant, "pw", params)
-			m := phcArgon2.FindStringSubmatch(mcf)
+			phc := HashPasswordArgon2(variant, "pw", params)
+			m := phcArgon2.FindStringSubmatch(phc)
 			if m == nil {
-				t.Errorf("%s %+v: output is not a PHC string: %s", variant, params, mcf)
+				t.Errorf("%s %+v: output is not a PHC string: %s", variant, params, phc)
 				continue
 			}
 			want := fmt.Sprintf("%s|%d|%d|%d", variant, params.Memory, params.Time, params.Parallelism)
@@ -428,8 +428,8 @@ func FuzzVerifyPassword(f *testing.F) {
 	// Keep the work per input small.
 	opts := VerifyOptions{MaxArgon2Memory: 1024, MaxArgon2Time: 3, MaxBcryptCost: 6}
 
-	f.Fuzz(func(t *testing.T, password, mcf string) {
-		match, rehash, err := VerifyPasswordWithOptions(password, mcf, opts)
+	f.Fuzz(func(t *testing.T, password, phc string) {
+		match, rehash, err := VerifyPasswordWithOptions(password, phc, opts)
 		if err != nil && (match || rehash) {
 			t.Errorf("error with matches=%v needsRehash=%v: %v", match, rehash, err)
 		}
@@ -439,7 +439,7 @@ func FuzzVerifyPassword(f *testing.F) {
 	})
 }
 
-func FuzzParseArgon2Mcf(f *testing.F) {
+func FuzzParseArgon2Phc(f *testing.F) {
 	for _, pass := range passes {
 		f.Add(pass.Hash)
 	}
@@ -447,9 +447,9 @@ func FuzzParseArgon2Mcf(f *testing.F) {
 	f.Add("$argon2id$v=19$m=64,t=1,p=1$c2FsdHNhbHQ$AAAAAAAAAAAAAAAAAAAAAA")
 
 	// Parsing does no hashing work, so unlimited parameters are fine here.
-	f.Fuzz(func(t *testing.T, mcf string) {
+	f.Fuzz(func(t *testing.T, phc string) {
 		for _, variant := range []Argon2Variant{Argon2id, Argon2i} {
-			h, err := ParseArgon2Phc(variant, mcf)
+			h, err := ParseArgon2Phc(variant, phc)
 			if err != nil {
 				continue
 			}
@@ -567,6 +567,6 @@ func TestNullBytes(t *testing.T) {
 		t.Errorf("VerifyArgon2Password: expected ErrNullByte, got %v", err)
 	}
 	if _, err := ParseArgon2Phc(Argon2id, passes[0].Hash+"\x00"); !errors.Is(err, ErrNullByte) {
-		t.Errorf("ParseArgon2Mcf: expected ErrNullByte, got %v", err)
+		t.Errorf("ParseArgon2Phc: expected ErrNullByte, got %v", err)
 	}
 }
