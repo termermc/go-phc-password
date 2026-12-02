@@ -41,8 +41,8 @@ jobs:
     - name: Fuzz VerifyPassword
       run: go test -run '^$' -fuzz '^FuzzVerifyPassword$' -fuzztime 30s .
 
-    - name: Fuzz ParseArgon2Mcf
-      run: go test -run '^$' -fuzz '^FuzzParseArgon2Mcf$' -fuzztime 30s .
+    - name: Fuzz ParseArgon2Phc
+      run: go test -run '^$' -fuzz '^FuzzParseArgon2Phc$' -fuzztime 30s .
 
     - name: Fuzz hash/verify round trip
       run: go test -run '^$' -fuzz '^FuzzHashVerifyRoundTrip$' -fuzztime 30s .
